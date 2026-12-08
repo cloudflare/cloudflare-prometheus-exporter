@@ -33,10 +33,11 @@ const ACCOUNT_SCOPED_QUERIES = [
 
 /**
  * Filters account-scoped queries based on account tier and config.
- * Hostname metrics are excluded when the allowlist is empty or excludeHost is true
- * to avoid creating idle DOs that would alarm-cycle forever doing nothing.
+ * Hostname metrics are excluded when the allowlist is empty or excludeHost is true,
+ * and transport metrics are excluded unless explicitly enabled, to avoid creating
+ * idle DOs that would alarm-cycle forever doing nothing.
  */
-function getActiveAccountQueries(
+export function getActiveAccountQueries(
 	config: ResolvedConfig,
 	isFreeTierAccount: boolean,
 ): readonly MetricQueryName[] {
@@ -52,6 +53,9 @@ function getActiveAccountQueries(
 			return false;
 		}
 		if (q === "hostname-http-metrics" && !hostnameEnabled) {
+			return false;
+		}
+		if (q === "transport-metrics" && !config.transportMetrics) {
 			return false;
 		}
 		return true;

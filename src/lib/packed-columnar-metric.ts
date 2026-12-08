@@ -24,6 +24,7 @@ export const COLUMNAR_METRIC_QUERIES = [
 	"origin-status-metrics",
 	"request-method-metrics",
 	"ssl-certificates",
+	"transport-metrics",
 ] as const;
 
 export type ColumnarMetricQuery = (typeof COLUMNAR_METRIC_QUERIES)[number];

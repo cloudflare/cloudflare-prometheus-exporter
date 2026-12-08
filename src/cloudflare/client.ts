@@ -47,6 +47,8 @@ import {
 	RequestMethodMetricsQuery,
 	StreamLiveInputsQuery,
 	StreamVideoPlaybackQuery,
+	TransportMetricsNoOriginIpQuery,
+	TransportMetricsQuery,
 	TurnstileMetricsQuery,
 	WorkerTotalsQuery,
 } from "./gql/queries";
@@ -54,6 +56,20 @@ import type { AccountLevelQuery, ZoneLevelQuery } from "./queries";
 
 export const CLOUDFLARE_GQL_URL =
 	"https://api.cloudflare.com/client/v4/graphql";
+
+/**
+ * Per-refresh options for the opt-in transport metrics query.
+ * Built from runtime config in MetricExporter so KV overrides apply.
+ */
+export type TransportOptions = Readonly<{
+	includeOriginIp: boolean;
+	quantileMinCount: number;
+}>;
+
+const DEFAULT_TRANSPORT_OPTIONS: TransportOptions = {
+	includeOriginIp: true,
+	quantileMinCount: 20,
+};
 
 export type {
 	AccountLevelQuery,
@@ -1574,6 +1590,7 @@ export class CloudflareMetricsClient {
 	 * @param hostMetricsDelaySeconds Ingestion delay override for hostname metrics.
 	 * @param httpStatusGroup Whether to group HTTP response statuses by class.
 	 * @param packedMetricStorage Whether packed storage is enabled, allowing reduced query selections.
+	 * @param transportOptions Options for the opt-in transport metrics query.
 	 * @returns Promise of metric definitions for the zones.
 	 * @throws {Error} When unknown query type provided.
 	 */
@@ -1588,6 +1605,7 @@ export class CloudflareMetricsClient {
 		hostMetricsDelaySeconds?: number,
 		httpStatusGroup = false,
 		packedMetricStorage = false,
+		transportOptions?: TransportOptions,
 		observationSink?: ColumnarObservationSink,
 	): Promise<MetricDefinition[]> {
 		this.logger.info("Fetching zone metrics", {
@@ -1698,6 +1716,15 @@ export class CloudflareMetricsClient {
 					hostMetricsDelaySeconds,
 					observationSink,
 				);
+			case "transport-metrics":
+				return this.getTransportMetrics(
+					accountId,
+					zoneIds,
+					zones,
+					timeRange,
+					transportOptions ?? DEFAULT_TRANSPORT_OPTIONS,
+					observationSink,
+				);
 			case "ssl-certificates":
 				return this.getSSLCertificateMetrics(zones, observationSink);
 			case "lb-weight-metrics":
@@ -1719,6 +1746,7 @@ export class CloudflareMetricsClient {
 		hostMetricsAllowlist?: ReadonlySet<string>,
 		hostMetricsDelaySeconds?: number,
 		httpStatusGroup = false,
+		transportOptions?: TransportOptions,
 	): Promise<ColumnarMetricSource[]> {
 		const observationSink = new ColumnarObservationSink();
 		await this.getZoneMetrics(
@@ -1732,6 +1760,7 @@ export class CloudflareMetricsClient {
 			hostMetricsDelaySeconds,
 			httpStatusGroup,
 			true,
+			transportOptions,
 			observationSink,
 		);
 		return observationSink.finish();
@@ -3104,6 +3133,349 @@ export class CloudflareMetricsClient {
 		].filter((m) => m.values.length > 0);
 	}
 
+	private static readonly TRANSPORT_FAILURE_REASONS: Record<number, string> = {
+		499: "client_closed",
+		520: "origin_unknown_error",
+		521: "origin_refused",
+		522: "origin_connect_timeout",
+		523: "origin_unreachable",
+		524: "origin_response_timeout",
+		525: "origin_tls_handshake_failed",
+		526: "origin_invalid_certificate",
+	};
+
+	/**
+	 * Warns when any alias returned exactly the query limit, which means results
+	 * may have been truncated. Mirrors the hostname metrics guard.
+	 *
+	 * @param query Human-readable query name.
+	 * @param zone Zone name.
+	 * @param aliases Alias names and returned row counts.
+	 */
+	private warnIfTruncated(
+		query: string,
+		zone: string,
+		aliases: ReadonlyArray<{ name: string; length: number }>,
+	): void {
+		const limit = this.config.queryLimit;
+		for (const alias of aliases) {
+			if (alias.length >= limit) {
+				this.logger.warn(`${query} may be truncated`, {
+					zone,
+					alias: alias.name,
+					returned: alias.length,
+					limit,
+				});
+			}
+		}
+	}
+
+	/**
+	 * Transport metrics: requests and bytes by protocol, origin traffic and
+	 * handshakes, and origin failures by reason. Built from existing
+	 * httpRequestsAdaptiveGroups fields; opt-in via TRANSPORT_METRICS.
+	 *
+	 * @param accountId Cloudflare account ID.
+	 * @param zoneIds Zone IDs to query.
+	 * @param zones Zone metadata for label mapping.
+	 * @param timeRange Time range for the query.
+	 * @param opts Origin IP label and quantile minimum count options.
+	 * @param observationSink Optional packed-storage capture sink.
+	 * @returns Transport metric definitions with at least one value.
+	 * @throws {GraphQLError} When the GraphQL query fails.
+	 */
+	private async getTransportMetrics(
+		accountId: string,
+		zoneIds: string[],
+		zones: Zone[],
+		timeRange: TimeRange,
+		opts: TransportOptions,
+		observationSink?: ColumnarObservationSink,
+	): Promise<MetricDefinition[]> {
+		const variables = {
+			accountID: accountId,
+			zoneIDs: zoneIds,
+			mintime: timeRange.mintime,
+			maxtime: timeRange.maxtime,
+			limit: this.config.queryLimit,
+		};
+		// Two constants instead of directives: the API rejects @include/@skip.
+		const result = opts.includeOriginIp
+			? await this.gql.query(TransportMetricsQuery, variables)
+			: await this.gql.query(TransportMetricsNoOriginIpQuery, variables);
+		if (result.error) {
+			throw graphQLQueryError("transport-metrics", result.error);
+		}
+
+		const def = (
+			name: string,
+			help: string,
+			type: "counter" | "gauge",
+		): MetricDefinition => ({ name, help, type, values: [] });
+
+		const metrics = {
+			requests: def(
+				"cloudflare_zone_transport_requests_total",
+				"Requests by colo and eyeball protocol",
+				"counter",
+			),
+			responseBytes: def(
+				"cloudflare_zone_transport_edge_response_bytes_total",
+				"Bytes sent to eyeballs by colo and protocol",
+				"counter",
+			),
+			originRequests: def(
+				"cloudflare_zone_origin_requests_total",
+				"Requests forwarded to an origin",
+				"counter",
+			),
+			originEdgeRequestBytes: def(
+				"cloudflare_zone_origin_edge_request_bytes_approx_total",
+				"Edge request bytes on requests forwarded to an origin (approximates bytes sent upstream)",
+				"counter",
+			),
+			originEdgeResponseBytes: def(
+				"cloudflare_zone_origin_edge_response_bytes_approx_total",
+				"Edge response bytes on requests forwarded to an origin (approximates bytes received from upstream)",
+				"counter",
+			),
+			tcpHandshakes: def(
+				"cloudflare_zone_origin_tcp_handshakes_total",
+				"Requests that performed a new TCP handshake to origin",
+				"counter",
+			),
+			tcpHandshakeSeconds: def(
+				"cloudflare_zone_origin_tcp_handshake_duration_seconds_total",
+				"Total origin TCP handshake time in seconds",
+				"counter",
+			),
+			tlsHandshakes: def(
+				"cloudflare_zone_origin_tls_handshakes_total",
+				"Requests that performed a new TLS handshake to origin",
+				"counter",
+			),
+			tlsHandshakeSeconds: def(
+				"cloudflare_zone_origin_tls_handshake_duration_seconds_total",
+				"Total origin TLS handshake time in seconds",
+				"counter",
+			),
+			tcpP50: def(
+				"cloudflare_zone_origin_tcp_handshake_p50_seconds",
+				"P50 origin TCP handshake (new connections, last window)",
+				"gauge",
+			),
+			tcpP95: def(
+				"cloudflare_zone_origin_tcp_handshake_p95_seconds",
+				"P95 origin TCP handshake (new connections, last window)",
+				"gauge",
+			),
+			tcpP99: def(
+				"cloudflare_zone_origin_tcp_handshake_p99_seconds",
+				"P99 origin TCP handshake (new connections, last window)",
+				"gauge",
+			),
+			tlsP50: def(
+				"cloudflare_zone_origin_tls_handshake_p50_seconds",
+				"P50 origin TLS handshake (new connections, last window)",
+				"gauge",
+			),
+			tlsP95: def(
+				"cloudflare_zone_origin_tls_handshake_p95_seconds",
+				"P95 origin TLS handshake (new connections, last window)",
+				"gauge",
+			),
+			tlsP99: def(
+				"cloudflare_zone_origin_tls_handshake_p99_seconds",
+				"P99 origin TLS handshake (new connections, last window)",
+				"gauge",
+			),
+			failures: def(
+				"cloudflare_zone_origin_failures_total",
+				"Cloudflare-generated origin failure and client-closed responses by reason",
+				"counter",
+			),
+		};
+		const all = Object.values(metrics);
+		observationSink?.capture(all);
+
+		const push = (
+			metric: MetricDefinition,
+			labels: Record<string, string>,
+			value: number | null | undefined,
+		) => {
+			if (value != null && value > 0) metric.values.push({ labels, value });
+		};
+		const originLabels = (
+			zone: string,
+			colo: string,
+			ip: string | undefined,
+			requestSource: string | undefined,
+		) => {
+			const base = { zone, colo, request_source: requestSource ?? "" };
+			return opts.includeOriginIp ? { ...base, origin_ip: ip ?? "" } : base;
+		};
+		// originIP is absent from the no-origin-IP query's dimensions.
+		const originIpOf = (group: { dimensions?: unknown }) =>
+			(group.dimensions as { originIP?: string } | undefined)?.originIP;
+
+		for (const zoneData of (result.data?.viewer?.accounts ?? []).flatMap(
+			(accountData) => accountData.zones ?? [],
+		)) {
+			const zoneName = findZoneName(zoneData.zoneTag, zones);
+			this.warnIfTruncated("Transport metrics", zoneName, [
+				{
+					name: "protocolTraffic",
+					length: zoneData.protocolTraffic?.length ?? 0,
+				},
+				{
+					name: "originTraffic",
+					length: zoneData.originTraffic?.length ?? 0,
+				},
+				{
+					name: "originTcpHandshakes",
+					length: zoneData.originTcpHandshakes?.length ?? 0,
+				},
+				{
+					name: "originTlsHandshakes",
+					length: zoneData.originTlsHandshakes?.length ?? 0,
+				},
+				{
+					name: "originTcpHandshakeQuantiles",
+					length: zoneData.originTcpHandshakeQuantiles?.length ?? 0,
+				},
+				{
+					name: "originTlsHandshakeQuantiles",
+					length: zoneData.originTlsHandshakeQuantiles?.length ?? 0,
+				},
+				{
+					name: "originFailures",
+					length: zoneData.originFailures?.length ?? 0,
+				},
+			]);
+
+			for (const group of zoneData.protocolTraffic ?? []) {
+				const labels = {
+					zone: zoneName,
+					colo: group.dimensions?.coloCode ?? "",
+					protocol: group.dimensions?.clientRequestHTTPProtocol ?? "",
+				};
+				push(metrics.requests, labels, group.count);
+				push(metrics.responseBytes, labels, group.sum?.edgeResponseBytes);
+			}
+			for (const group of zoneData.originTraffic ?? []) {
+				const labels = originLabels(
+					zoneName,
+					group.dimensions?.coloCode ?? "",
+					originIpOf(group),
+					group.dimensions?.requestSource,
+				);
+				push(metrics.originRequests, labels, group.count);
+				push(
+					metrics.originEdgeRequestBytes,
+					labels,
+					group.sum?.edgeRequestBytes,
+				);
+				push(
+					metrics.originEdgeResponseBytes,
+					labels,
+					group.sum?.edgeResponseBytes,
+				);
+			}
+			for (const group of zoneData.originTcpHandshakes ?? []) {
+				const labels = originLabels(
+					zoneName,
+					group.dimensions?.coloCode ?? "",
+					originIpOf(group),
+					group.dimensions?.requestSource,
+				);
+				push(metrics.tcpHandshakes, labels, group.count);
+				push(
+					metrics.tcpHandshakeSeconds,
+					labels,
+					(group.sum?.originTcpHandshakeDurationMs ?? 0) / 1000,
+				);
+			}
+			for (const group of zoneData.originTlsHandshakes ?? []) {
+				const labels = originLabels(
+					zoneName,
+					group.dimensions?.coloCode ?? "",
+					originIpOf(group),
+					group.dimensions?.requestSource,
+				);
+				push(metrics.tlsHandshakes, labels, group.count);
+				push(
+					metrics.tlsHandshakeSeconds,
+					labels,
+					(group.sum?.originTlsHandshakeDurationMs ?? 0) / 1000,
+				);
+			}
+			for (const group of zoneData.originTcpHandshakeQuantiles ?? []) {
+				if ((group.count ?? 0) < opts.quantileMinCount) continue;
+				const labels = {
+					zone: zoneName,
+					colo: group.dimensions?.coloCode ?? "",
+				};
+				const quantiles = group.quantiles;
+				push(
+					metrics.tcpP50,
+					labels,
+					(quantiles?.originTcpHandshakeDurationMsP50 ?? 0) / 1000,
+				);
+				push(
+					metrics.tcpP95,
+					labels,
+					(quantiles?.originTcpHandshakeDurationMsP95 ?? 0) / 1000,
+				);
+				push(
+					metrics.tcpP99,
+					labels,
+					(quantiles?.originTcpHandshakeDurationMsP99 ?? 0) / 1000,
+				);
+			}
+			for (const group of zoneData.originTlsHandshakeQuantiles ?? []) {
+				if ((group.count ?? 0) < opts.quantileMinCount) continue;
+				const labels = {
+					zone: zoneName,
+					colo: group.dimensions?.coloCode ?? "",
+				};
+				const quantiles = group.quantiles;
+				push(
+					metrics.tlsP50,
+					labels,
+					(quantiles?.originTlsHandshakeDurationMsP50 ?? 0) / 1000,
+				);
+				push(
+					metrics.tlsP95,
+					labels,
+					(quantiles?.originTlsHandshakeDurationMsP95 ?? 0) / 1000,
+				);
+				push(
+					metrics.tlsP99,
+					labels,
+					(quantiles?.originTlsHandshakeDurationMsP99 ?? 0) / 1000,
+				);
+			}
+			for (const group of zoneData.originFailures ?? []) {
+				const status = group.dimensions?.edgeResponseStatus ?? 0;
+				const labels = {
+					...originLabels(
+						zoneName,
+						group.dimensions?.coloCode ?? "",
+						originIpOf(group),
+						group.dimensions?.requestSource,
+					),
+					status: String(status),
+					reason:
+						CloudflareMetricsClient.TRANSPORT_FAILURE_REASONS[status] ??
+						"other",
+				};
+				push(metrics.failures, labels, group.count);
+			}
+		}
+
+		return all.filter((metric) => metric.values.length > 0);
+	}
+
 	/**
 	 * Pool health, requests, RTT, steering policy, and origins selected.
 	 *
@@ -3766,6 +4138,14 @@ export class CloudflareMetricsClient {
 			type: "gauge",
 			values: [],
 		};
+		// Info metric so transport origin metrics can be joined to LB pool/origin
+		// names on origin_address when origins are configured by IP.
+		const originInfo: MetricDefinition = {
+			name: "cloudflare_zone_lb_origin_info",
+			help: "Load balancer origin configuration (info metric)",
+			type: "gauge",
+			values: [],
+		};
 
 		try {
 			const lbConfigs = await this.getLoadBalancerConfigs(
@@ -3776,6 +4156,16 @@ export class CloudflareMetricsClient {
 			for (const lb of lbConfigs) {
 				for (const pool of lb.pools) {
 					for (const origin of pool.origins) {
+						originInfo.values.push({
+							labels: {
+								zone: zone.name,
+								lb_name: lb.name,
+								pool_name: pool.name,
+								origin_name: origin.name,
+								origin_address: origin.address,
+							},
+							value: 1,
+						});
 						if (origin.enabled) {
 							originWeight.values.push({
 								labels: {
@@ -3798,7 +4188,9 @@ export class CloudflareMetricsClient {
 			});
 		}
 
-		return originWeight.values.length > 0 ? [originWeight] : [];
+		return [originWeight, originInfo].filter(
+			(metric) => metric.values.length > 0,
+		);
 	}
 }
 

@@ -65,6 +65,10 @@
 		"SSL_CERTS_CACHE_TTL_SECONDS": 1800,
 		"HOST_METRICS_ALLOWLIST": "",
 		"HOST_METRICS_DELAY_SECONDS": 60,
+		// Opt-in: set true to add transport (protocol/origin/handshake) metrics.
+		// "TRANSPORT_METRICS": true,
+		// "TRANSPORT_ORIGIN_IP_LABEL": true,
+		// "TRANSPORT_QUANTILE_MIN_COUNT": 20,
 		"EXCLUDE_HOST": false,
 		"CF_HTTP_STATUS_GROUP": false,
 		"PACKED_METRIC_STORAGE": false,

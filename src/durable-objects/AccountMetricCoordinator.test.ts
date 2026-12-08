@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { AccountMetricCoordinator } from "./AccountMetricCoordinator";
+import { getEnvDefaults } from "../lib/runtime-config";
+import {
+	AccountMetricCoordinator,
+	getActiveAccountQueries,
+} from "./AccountMetricCoordinator";
 
 function createCoordinator(options: { failStream?: boolean } = {}) {
 	let ready = Promise.resolve();
@@ -79,5 +83,27 @@ describe("AccountMetricCoordinator Prometheus export", () => {
 		await expect(response.text()).resolves.toBe("");
 		const counts = harness.counts();
 		expect(counts.streamed).toBe(counts.initialized);
+	});
+});
+
+describe("getActiveAccountQueries transport gating", () => {
+	const config = getEnvDefaults({} as Env);
+
+	it("omits transport-metrics by default", () => {
+		expect(getActiveAccountQueries(config, false)).not.toContain(
+			"transport-metrics",
+		);
+	});
+
+	it("includes transport-metrics when enabled on a paid account", () => {
+		expect(
+			getActiveAccountQueries({ ...config, transportMetrics: true }, false),
+		).toContain("transport-metrics");
+	});
+
+	it("omits transport-metrics for free-tier accounts even when enabled", () => {
+		expect(
+			getActiveAccountQueries({ ...config, transportMetrics: true }, true),
+		).not.toContain("transport-metrics");
 	});
 });

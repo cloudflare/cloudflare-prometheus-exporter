@@ -65,6 +65,9 @@ Set in `wrangler.jsonc` or via `wrangler secret put`:
 | `CF_FREE_TIER_ACCOUNTS` | - | Comma-separated account IDs using free tier (skips paid-tier metrics) |
 | `HOST_METRICS_ALLOWLIST` | - | Comma-separated hostnames for hostname-level metrics (max 50). Empty disables. Adds 1 extra GraphQL call per account per refresh cycle. `EXCLUDE_HOST=true` also disables. |
 | `HOST_METRICS_DELAY_SECONDS` | 60 | Ingestion delay for hostname metrics (seconds). Lower values = fresher data for alerting but risk incomplete data. Independent from `SCRAPE_DELAY_SECONDS`. |
+| `TRANSPORT_METRICS` | false | Enable the opt-in transport metrics query (protocol, origin traffic/handshakes, origin failures). Adds one GraphQL request per 10 zones per refresh cycle. |
+| `TRANSPORT_ORIGIN_IP_LABEL` | true | Include the `origin_ip` label on origin transport metrics. Set to `false` to collapse those families to colo granularity and cut cardinality. |
+| `TRANSPORT_QUANTILE_MIN_COUNT` | 20 | Minimum requests in a handshake group before P50/P95/P99 gauges are emitted. Filters out noisy single-request groups. |
 | `METRICS_PATH` | /metrics | Custom path for metrics endpoint |
 | `BASIC_AUTH_USER` | - | Username for basic auth (secret, default: no auth, requires `BASIC_AUTH_PASSWORD`) |
 | `BASIC_AUTH_PASSWORD` | - | Password for basic auth (secret, default: no auth, requires `BASIC_AUTH_USER`) |
@@ -161,6 +164,9 @@ Override configuration at runtime without redeployment. Overrides persist in KV 
 | `coloMetricsPackedStorage` | boolean | Deprecated alias for `packedMetricStorage` |
 | `hostMetricsAllowlist` | string | Comma-separated hostnames for hostname-level metrics |
 | `hostMetricsDelaySeconds` | number | Ingestion delay for hostname metrics (seconds) |
+| `transportMetrics` | boolean | Enable the opt-in transport metrics query |
+| `transportOriginIpLabel` | boolean | Include the `origin_ip` label on origin transport metrics |
+| `transportQuantileMinCount` | number | Minimum group count before handshake quantile gauges are emitted |
 
 ### Examples
 
@@ -499,6 +505,93 @@ All hostname metrics are **gauge snapshots** of the **last completed minute**, d
 | `cloudflare_zone_hostname_edge_ttfb_p95_seconds` | gauge | zone, host | P95 edge TTFB in seconds |
 | `cloudflare_zone_hostname_origin_response_duration_p50_seconds` | gauge | zone, host | P50 origin response duration in seconds |
 | `cloudflare_zone_hostname_origin_response_duration_p95_seconds` | gauge | zone, host | P95 origin response duration in seconds |
+
+### Transport Metrics
+
+Requires `TRANSPORT_METRICS=true`. Opt-in: existing users see no extra API calls, series or storage. Built from existing `httpRequestsAdaptiveGroups` fields. See [Caveats](#transport-metric-caveats) before using these for alerting.
+
+Counters accumulate across refreshes (use `rate()`); handshake percentiles are per-colo gauges for the most recent window.
+
+**Eyeball traffic (requests where `requestSource = "eyeball"`):**
+
+| Metric | Type | Labels | Description |
+|--------|------|--------|-------------|
+| `cloudflare_zone_transport_requests_total` | counter | zone, colo, protocol | Eyeball requests by HTTP protocol |
+| `cloudflare_zone_transport_edge_response_bytes_total` | counter | zone, colo, protocol | Bytes sent to eyeballs by protocol |
+
+**Origin traffic (`origin_ip` is present unless `TRANSPORT_ORIGIN_IP_LABEL=false`):**
+
+| Metric | Type | Labels | Description |
+|--------|------|--------|-------------|
+| `cloudflare_zone_origin_requests_total` | counter | zone, colo, origin_ip, request_source | Requests forwarded to an origin |
+| `cloudflare_zone_origin_edge_request_bytes_approx_total` | counter | zone, colo, origin_ip, request_source | Edge request bytes on origin-bound requests (approximate upstream bytes) |
+| `cloudflare_zone_origin_edge_response_bytes_approx_total` | counter | zone, colo, origin_ip, request_source | Edge response bytes on origin-bound requests (approximate downstream bytes) |
+| `cloudflare_zone_origin_tcp_handshakes_total` | counter | zone, colo, origin_ip, request_source | Requests that opened a new TCP connection to origin |
+| `cloudflare_zone_origin_tcp_handshake_duration_seconds_total` | counter | zone, colo, origin_ip, request_source | Total TCP handshake time (mean = rate(duration) / rate(handshakes)) |
+| `cloudflare_zone_origin_tls_handshakes_total` | counter | zone, colo, origin_ip, request_source | Requests that performed a new TLS handshake to origin |
+| `cloudflare_zone_origin_tls_handshake_duration_seconds_total` | counter | zone, colo, origin_ip, request_source | Total TLS handshake time |
+| `cloudflare_zone_origin_tcp_handshake_p50_seconds` (also `_p95_`, `_p99_`) | gauge | zone, colo | TCP handshake percentiles for new connections (last window) |
+| `cloudflare_zone_origin_tls_handshake_p50_seconds` (also `_p95_`, `_p99_`) | gauge | zone, colo | TLS handshake percentiles for new connections (last window) |
+| `cloudflare_zone_origin_failures_total` | counter | zone, colo, origin_ip, request_source, status, reason | Origin failures and client-closed requests by reason |
+
+Quantile gauges are emitted only when the group has at least `TRANSPORT_QUANTILE_MIN_COUNT` requests.
+
+**Failure reasons:**
+
+| Status | Reason | Meaning |
+|--------|--------|---------|
+| 499 | `client_closed` | Eyeball closed before the response finished |
+| 520 | `origin_unknown_error` | Origin closed, reset, or sent an invalid response |
+| 521 | `origin_refused` | Origin refused the connection |
+| 522 | `origin_connect_timeout` | No SYN+ACK within 19s, or established TCP with no data within 90s |
+| 523 | `origin_unreachable` | No route to origin |
+| 524 | `origin_response_timeout` | Connected, but no response before the timeout |
+| 525 | `origin_tls_handshake_failed` | TLS handshake with origin failed |
+| 526 | `origin_invalid_certificate` | Origin certificate invalid (Full strict) |
+
+Connection-establishment failures: `reason=~"origin_(refused|connect_timeout|unreachable|tls_handshake_failed|invalid_certificate)"`.
+
+**Pool join helper:** `cloudflare_zone_lb_origin_info{zone, lb_name, pool_name, origin_name, origin_address}` (value `1`) is emitted by `lb-weight-metrics` whenever load balancer config is fetched. Join it to origin metrics when origins are configured by IP:
+
+```promql
+sum by (pool_name) (
+  rate(cloudflare_zone_origin_requests_total[5m])
+  * on (zone, origin_ip) group_left(pool_name)
+  label_replace(cloudflare_zone_lb_origin_info, "origin_ip", "$1", "origin_address", "(.*)")
+)
+```
+
+If origins use hostnames, the join will not match. Pool-level request counts are available from `cloudflare_zone_pool_requests_total`.
+
+**Example queries:**
+
+```promql
+# Requests by protocol
+sum by (protocol) (rate(cloudflare_zone_transport_requests_total[5m]))
+
+# Mean origin TCP handshake time
+rate(cloudflare_zone_origin_tcp_handshake_duration_seconds_total[5m])
+  / rate(cloudflare_zone_origin_tcp_handshakes_total[5m])
+
+# Origin connection failures by reason
+sum by (reason) (
+  rate(cloudflare_zone_origin_failures_total{reason=~"origin_(refused|connect_timeout|unreachable|tls_handshake_failed|invalid_certificate)"}[5m])
+)
+```
+
+#### Transport metric caveats
+
+1. **Long requests are missed.** Rows are timestamped at request start but written at completion, and each minute is read `SCRAPE_DELAY_SECONDS` after it ends. Requests longer than about 5 minutes (typically WebSockets) are never counted. For large streaming/WebSocket zones this can omit a meaningful share of response bytes.
+2. **Sampled estimates.** Counts, bytes and sums are sample-weighted estimates. Low-volume colo and origin series are noisy.
+3. **Quantiles are per colo and per window.** Do not average them across colos. For fleet-wide averages use `rate(..._duration_seconds_total) / rate(..._handshakes_total)`.
+4. **Handshake count approximates new connections.** It counts requests with a non-zero handshake, which is a close proxy for connections opened, not a count of connection attempts. Failed connects appear in the failures metric.
+5. **Failures are per request, not per attempt.** Retries and LB failover hidden behind a successful final response are not visible.
+6. **`_approx` bytes are edge bytes**, not wire bytes to the origin. Compression, header rewriting, range requests and Workers cause differences.
+7. **Tiered Cache:** lower-tier rows carry an empty `origin_ip` and are excluded from origin families, so nothing is double counted.
+8. **No received-bytes metric.** `edgeRequestBytes` is 0 on eyeball requests handled by a Worker, so a received-bytes family would undercount Worker-fronted zones. The `origin_edge_request_bytes_approx_total` family includes Worker subrequests and partly covers upstream traffic.
+9. **Worker subrequests count as origin traffic.** Origin families include Worker `fetch()` calls (`request_source="edgeWorkerFetch"`). Filter `request_source="eyeball"` for proxied-origin traffic only.
+10. **Placeholder origin IPs.** Reserved addresses such as `192.0.2.1` and `100::` can appear on 522/523 rows for Worker routes or DNS records pointing at placeholders.
+11. **Eyeball families only count eyeball requests**, so they will not match existing families that include Worker subrequests and Early Hints lookups.
 
 ### SSL Certificate Metrics
 

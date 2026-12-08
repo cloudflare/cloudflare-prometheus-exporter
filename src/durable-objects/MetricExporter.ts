@@ -4,6 +4,7 @@ import {
 	getCloudflareMetricsClient,
 	isAccountLevelQuery,
 	isZoneLevelQuery,
+	type TransportOptions,
 } from "../cloudflare/client";
 import { isPaidTierGraphQLQuery } from "../cloudflare/queries";
 import { runAlarmWithRecovery } from "../lib/alarm-recovery";
@@ -709,6 +710,16 @@ export class MetricExporter extends DurableObject<Env> {
 		if (isZoneLevelQuery(queryName)) {
 			const usePackedStorage =
 				isPackedMetricQuery(queryName) && config.packedMetricStorage;
+			// Per-refresh transport options come from resolved config (KV overrides
+			// included); the client singleton only holds env defaults.
+			const transportOptions: TransportOptions | undefined =
+				queryName === "transport-metrics"
+					? {
+							includeOriginIp: config.transportOriginIpLabel,
+							quantileMinCount: config.transportQuantileMinCount,
+						}
+					: undefined;
+
 			// Hostname metrics guardrails: parse allowlist once for both guard + query
 			let hostMetricsAllowlist: ReadonlySet<string> | undefined;
 			let hostMetricsDelaySeconds: number | undefined;
@@ -779,6 +790,7 @@ export class MetricExporter extends DurableObject<Env> {
 							hostMetricsAllowlist,
 							hostMetricsDelaySeconds,
 							config.httpStatusGroup,
+							transportOptions,
 						),
 						partialErrors: [],
 						failedScopes: new Set(),
@@ -797,6 +809,7 @@ export class MetricExporter extends DurableObject<Env> {
 						hostMetricsDelaySeconds,
 						config.httpStatusGroup,
 						config.packedMetricStorage,
+						transportOptions,
 					),
 					partialErrors: [],
 					failedScopes: new Set(),
@@ -848,6 +861,7 @@ export class MetricExporter extends DurableObject<Env> {
 								hostMetricsAllowlist,
 								hostMetricsDelaySeconds,
 								config.httpStatusGroup,
+								transportOptions,
 							)),
 						];
 					} else {
@@ -863,6 +877,7 @@ export class MetricExporter extends DurableObject<Env> {
 								hostMetricsDelaySeconds,
 								config.httpStatusGroup,
 								config.packedMetricStorage,
+								transportOptions,
 							),
 						);
 					}

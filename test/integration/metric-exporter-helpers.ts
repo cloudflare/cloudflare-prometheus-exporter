@@ -35,11 +35,10 @@ export function setupGraphQLNetwork() {
 	return network;
 }
 
-export function mockBatchedZoneGroups(
+export function mockBatchedZoneGroupsByAlias(
 	network: ReturnType<typeof setupNetwork>,
 	zones: Zone[],
-	groupField: string,
-	groups: object[],
+	groupsByAlias: Record<string, object[]>,
 ): () => number {
 	let requests = 0;
 	network.use(
@@ -67,7 +66,7 @@ export function mockBatchedZoneGroups(
 									)
 									.map((zone) => ({
 										zoneTag: zone.id,
-										[groupField]: groups,
+										...groupsByAlias,
 									})),
 							},
 						],
@@ -77,6 +76,17 @@ export function mockBatchedZoneGroups(
 		}),
 	);
 	return () => requests;
+}
+
+export function mockBatchedZoneGroups(
+	network: ReturnType<typeof setupNetwork>,
+	zones: Zone[],
+	groupField: string,
+	groups: object[],
+): () => number {
+	return mockBatchedZoneGroupsByAlias(network, zones, {
+		[groupField]: groups,
+	});
 }
 
 export async function initializeMetricExporter(

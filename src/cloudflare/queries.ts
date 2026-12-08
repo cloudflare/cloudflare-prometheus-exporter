@@ -30,6 +30,7 @@ export const MetricQueryNameSchema = z.enum([
 	"origin-status-metrics",
 	"cache-miss-metrics",
 	"hostname-http-metrics",
+	"transport-metrics",
 	// REST API
 	"ssl-certificates",
 	"lb-weight-metrics",
@@ -78,6 +79,7 @@ export const ZONE_LEVEL_QUERIES = [
 	"origin-status-metrics",
 	"cache-miss-metrics",
 	"hostname-http-metrics",
+	"transport-metrics",
 	"ssl-certificates",
 	"lb-weight-metrics",
 ] as const;
@@ -145,6 +147,7 @@ export const PAID_TIER_GRAPHQL_QUERIES = [
 	"origin-status-metrics",
 	"cache-miss-metrics",
 	"hostname-http-metrics",
+	"transport-metrics",
 ] as const;
 
 /**
