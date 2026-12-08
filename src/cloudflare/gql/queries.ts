@@ -562,6 +562,288 @@ export const LoadBalancerMetricsQuery = graphql(`
   }
 `);
 
+export const TransportMetricsQuery = graphql(`
+  query TransportMetrics(
+    $accountID: string!
+    $zoneIDs: [string!]
+    $mintime: Time!
+    $maxtime: Time!
+    $limit: uint64!
+  ) {
+    viewer {
+      accounts(filter: { accountTag: $accountID }) {
+        zones(filter: { zoneTag_in: $zoneIDs }) {
+          zoneTag
+          protocolTraffic: httpRequestsAdaptiveGroups(
+            limit: $limit
+            filter: {
+              datetime_geq: $mintime
+              datetime_lt: $maxtime
+              requestSource: "eyeball"
+            }
+          ) {
+            count
+            dimensions {
+              coloCode
+              clientRequestHTTPProtocol
+            }
+            sum {
+              edgeResponseBytes
+            }
+          }
+          originTraffic: httpRequestsAdaptiveGroups(
+            limit: $limit
+            filter: {
+              datetime_geq: $mintime
+              datetime_lt: $maxtime
+              originIP_neq: ""
+            }
+          ) {
+            count
+            dimensions {
+              coloCode
+              originIP
+              requestSource
+            }
+            sum {
+              edgeRequestBytes
+              edgeResponseBytes
+            }
+          }
+          originTcpHandshakes: httpRequestsAdaptiveGroups(
+            limit: $limit
+            filter: {
+              datetime_geq: $mintime
+              datetime_lt: $maxtime
+              originTcpHandshakeDurationMs_gt: 0
+            }
+          ) {
+            count
+            dimensions {
+              coloCode
+              originIP
+              requestSource
+            }
+            sum {
+              originTcpHandshakeDurationMs
+            }
+          }
+          originTlsHandshakes: httpRequestsAdaptiveGroups(
+            limit: $limit
+            filter: {
+              datetime_geq: $mintime
+              datetime_lt: $maxtime
+              originTlsHandshakeDurationMs_gt: 0
+            }
+          ) {
+            count
+            dimensions {
+              coloCode
+              originIP
+              requestSource
+            }
+            sum {
+              originTlsHandshakeDurationMs
+            }
+          }
+          originTcpHandshakeQuantiles: httpRequestsAdaptiveGroups(
+            limit: $limit
+            filter: {
+              datetime_geq: $mintime
+              datetime_lt: $maxtime
+              originTcpHandshakeDurationMs_gt: 0
+            }
+          ) {
+            count
+            dimensions {
+              coloCode
+            }
+            quantiles {
+              originTcpHandshakeDurationMsP50
+              originTcpHandshakeDurationMsP95
+              originTcpHandshakeDurationMsP99
+            }
+          }
+          originTlsHandshakeQuantiles: httpRequestsAdaptiveGroups(
+            limit: $limit
+            filter: {
+              datetime_geq: $mintime
+              datetime_lt: $maxtime
+              originTlsHandshakeDurationMs_gt: 0
+            }
+          ) {
+            count
+            dimensions {
+              coloCode
+            }
+            quantiles {
+              originTlsHandshakeDurationMsP50
+              originTlsHandshakeDurationMsP95
+              originTlsHandshakeDurationMsP99
+            }
+          }
+          originFailures: httpRequestsAdaptiveGroups(
+            limit: $limit
+            filter: {
+              datetime_geq: $mintime
+              datetime_lt: $maxtime
+              edgeResponseStatus_in: [499, 520, 521, 522, 523, 524, 525, 526]
+            }
+          ) {
+            count
+            dimensions {
+              coloCode
+              edgeResponseStatus
+              originIP
+              requestSource
+            }
+          }
+        }
+      }
+    }
+  }
+`);
+
+// Same as TransportMetricsQuery with originIP removed from every origin alias,
+// used when TRANSPORT_ORIGIN_IP_LABEL is off to cut rows and cardinality.
+export const TransportMetricsNoOriginIpQuery = graphql(`
+  query TransportMetricsNoOriginIp(
+    $accountID: string!
+    $zoneIDs: [string!]
+    $mintime: Time!
+    $maxtime: Time!
+    $limit: uint64!
+  ) {
+    viewer {
+      accounts(filter: { accountTag: $accountID }) {
+        zones(filter: { zoneTag_in: $zoneIDs }) {
+          zoneTag
+          protocolTraffic: httpRequestsAdaptiveGroups(
+            limit: $limit
+            filter: {
+              datetime_geq: $mintime
+              datetime_lt: $maxtime
+              requestSource: "eyeball"
+            }
+          ) {
+            count
+            dimensions {
+              coloCode
+              clientRequestHTTPProtocol
+            }
+            sum {
+              edgeResponseBytes
+            }
+          }
+          originTraffic: httpRequestsAdaptiveGroups(
+            limit: $limit
+            filter: {
+              datetime_geq: $mintime
+              datetime_lt: $maxtime
+              originIP_neq: ""
+            }
+          ) {
+            count
+            dimensions {
+              coloCode
+              requestSource
+            }
+            sum {
+              edgeRequestBytes
+              edgeResponseBytes
+            }
+          }
+          originTcpHandshakes: httpRequestsAdaptiveGroups(
+            limit: $limit
+            filter: {
+              datetime_geq: $mintime
+              datetime_lt: $maxtime
+              originTcpHandshakeDurationMs_gt: 0
+            }
+          ) {
+            count
+            dimensions {
+              coloCode
+              requestSource
+            }
+            sum {
+              originTcpHandshakeDurationMs
+            }
+          }
+          originTlsHandshakes: httpRequestsAdaptiveGroups(
+            limit: $limit
+            filter: {
+              datetime_geq: $mintime
+              datetime_lt: $maxtime
+              originTlsHandshakeDurationMs_gt: 0
+            }
+          ) {
+            count
+            dimensions {
+              coloCode
+              requestSource
+            }
+            sum {
+              originTlsHandshakeDurationMs
+            }
+          }
+          originTcpHandshakeQuantiles: httpRequestsAdaptiveGroups(
+            limit: $limit
+            filter: {
+              datetime_geq: $mintime
+              datetime_lt: $maxtime
+              originTcpHandshakeDurationMs_gt: 0
+            }
+          ) {
+            count
+            dimensions {
+              coloCode
+            }
+            quantiles {
+              originTcpHandshakeDurationMsP50
+              originTcpHandshakeDurationMsP95
+              originTcpHandshakeDurationMsP99
+            }
+          }
+          originTlsHandshakeQuantiles: httpRequestsAdaptiveGroups(
+            limit: $limit
+            filter: {
+              datetime_geq: $mintime
+              datetime_lt: $maxtime
+              originTlsHandshakeDurationMs_gt: 0
+            }
+          ) {
+            count
+            dimensions {
+              coloCode
+            }
+            quantiles {
+              originTlsHandshakeDurationMsP50
+              originTlsHandshakeDurationMsP95
+              originTlsHandshakeDurationMsP99
+            }
+          }
+          originFailures: httpRequestsAdaptiveGroups(
+            limit: $limit
+            filter: {
+              datetime_geq: $mintime
+              datetime_lt: $maxtime
+              edgeResponseStatus_in: [499, 520, 521, 522, 523, 524, 525, 526]
+            }
+          ) {
+            count
+            dimensions {
+              coloCode
+              edgeResponseStatus
+              requestSource
+            }
+          }
+        }
+      }
+    }
+  }
+`);
+
 export const LogpushAccountMetricsQuery = graphql(`
   query LogpushAccountMetrics(
     $accountID: string!

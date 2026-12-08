@@ -34,6 +34,10 @@ export const ConfigKeySchema = z.enum([
 	// Hostname metrics
 	"hostMetricsAllowlist",
 	"hostMetricsDelaySeconds",
+	// Transport metrics
+	"transportMetrics",
+	"transportOriginIpLabel",
+	"transportQuantileMinCount",
 ]);
 
 /**
@@ -65,6 +69,9 @@ const ConfigValueSchemas = {
 	coloMetricsPackedStorage: z.boolean(),
 	hostMetricsAllowlist: z.string(),
 	hostMetricsDelaySeconds: z.number().int().min(30),
+	transportMetrics: z.boolean(),
+	transportOriginIpLabel: z.boolean(),
+	transportQuantileMinCount: z.number().int().min(1),
 } as const;
 
 /**
@@ -99,6 +106,11 @@ export const ConfigOverridesSchema = z
 		hostMetricsAllowlist: ConfigValueSchemas.hostMetricsAllowlist.optional(),
 		hostMetricsDelaySeconds:
 			ConfigValueSchemas.hostMetricsDelaySeconds.optional(),
+		transportMetrics: ConfigValueSchemas.transportMetrics.optional(),
+		transportOriginIpLabel:
+			ConfigValueSchemas.transportOriginIpLabel.optional(),
+		transportQuantileMinCount:
+			ConfigValueSchemas.transportQuantileMinCount.optional(),
 	})
 	.readonly();
 
@@ -133,6 +145,9 @@ export const ResolvedConfigSchema = z
 		coloMetricsPackedStorage: ConfigValueSchemas.coloMetricsPackedStorage,
 		hostMetricsAllowlist: ConfigValueSchemas.hostMetricsAllowlist,
 		hostMetricsDelaySeconds: ConfigValueSchemas.hostMetricsDelaySeconds,
+		transportMetrics: ConfigValueSchemas.transportMetrics,
+		transportOriginIpLabel: ConfigValueSchemas.transportOriginIpLabel,
+		transportQuantileMinCount: ConfigValueSchemas.transportQuantileMinCount,
 	})
 	.readonly();
 
@@ -151,6 +166,9 @@ type OptionalEnvVars = {
 	CF_FREE_TIER_ACCOUNTS?: string;
 	HEALTH_CHECK_CACHE_TTL_SECONDS?: string;
 	HOST_METRICS_ALLOWLIST?: string;
+	TRANSPORT_METRICS?: string;
+	TRANSPORT_ORIGIN_IP_LABEL?: string;
+	TRANSPORT_QUANTILE_MIN_COUNT?: string;
 	PACKED_METRIC_STORAGE?: string;
 	/** Deprecated alias for PACKED_METRIC_STORAGE. */
 	COLO_METRICS_PACKED_STORAGE?: string;
@@ -229,6 +247,16 @@ export function getEnvDefaults(env: Env): ResolvedConfig {
 			.number()
 			.catch(60)
 			.parse(env.HOST_METRICS_DELAY_SECONDS),
+		transportMetrics:
+			parseOptionalBoolean(optionalEnv.TRANSPORT_METRICS) ?? false,
+		transportOriginIpLabel:
+			parseOptionalBoolean(optionalEnv.TRANSPORT_ORIGIN_IP_LABEL) ?? true,
+		transportQuantileMinCount: z.coerce
+			.number()
+			.int()
+			.min(1)
+			.catch(20)
+			.parse(optionalEnv.TRANSPORT_QUANTILE_MIN_COUNT),
 	};
 }
 
@@ -324,6 +352,11 @@ function mergeConfig(
 			overrides.hostMetricsAllowlist ?? defaults.hostMetricsAllowlist,
 		hostMetricsDelaySeconds:
 			overrides.hostMetricsDelaySeconds ?? defaults.hostMetricsDelaySeconds,
+		transportMetrics: overrides.transportMetrics ?? defaults.transportMetrics,
+		transportOriginIpLabel:
+			overrides.transportOriginIpLabel ?? defaults.transportOriginIpLabel,
+		transportQuantileMinCount:
+			overrides.transportQuantileMinCount ?? defaults.transportQuantileMinCount,
 	};
 }
 
