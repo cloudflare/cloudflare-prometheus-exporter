@@ -98,6 +98,52 @@ describe("CloudflareMetricsClient", () => {
 		).toEqual([{ labels: { zone: "example.com" }, value: 1 }]);
 	});
 
+	it("restricts edge country metrics to eyeball requests", async () => {
+		const client = createClient(async (input, init) => {
+			const body = z
+				.object({ query: z.string() })
+				.parse(await new Request(input, init).json());
+			expect(body.query).toContain("httpRequestsAdaptiveGroups");
+			expect(body.query).toMatch(/requestSource:\s*"eyeball"/);
+			return Response.json({
+				data: {
+					viewer: {
+						accounts: [
+							{
+								zones: [
+									{
+										zoneTag: "zone-id",
+										httpRequestsEdgeCountryHost: [],
+									},
+								],
+							},
+						],
+					},
+				},
+			});
+		});
+
+		await client.getZoneMetrics(
+			"edge-country-metrics",
+			"account-id",
+			["zone-id"],
+			[
+				{
+					id: "zone-id",
+					name: "example.com",
+					status: "active",
+					plan: { id: "paid", name: "Paid" },
+					account: { id: "account-id", name: "Account" },
+				},
+			],
+			{},
+			{
+				mintime: "2026-01-01T00:00:00Z",
+				maxtime: "2026-01-01T00:01:00Z",
+			},
+		);
+	});
+
 	it("parses the legacy load-balancer response when packed storage is disabled", async () => {
 		const client = createClient(async (input, init) => {
 			const body = z
