@@ -1,5 +1,5 @@
 import { parse, visit } from "graphql";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { ErrorCode } from "../lib/errors";
 import { CloudflareMetricsClient } from "./client";
@@ -96,6 +96,67 @@ describe("CloudflareMetricsClient", () => {
 			metrics.find((metric) => metric.name === "cloudflare_zone_requests_total")
 				?.values,
 		).toEqual([{ labels: { zone: "example.com" }, value: 1 }]);
+	});
+
+	it("treats rulesets-only zones as an expected firewall rules outcome", async () => {
+		const logs: Array<Record<string, unknown>> = [];
+		const logSpy = vi
+			.spyOn(console, "log")
+			.mockImplementation((line: unknown) => {
+				if (typeof line === "string") logs.push(JSON.parse(line));
+			});
+		const fetch: typeof globalThis.fetch = async (input, init) => {
+			const url = new URL(new Request(input, init).url);
+			if (url.pathname.endsWith("/firewall/rules")) {
+				return Response.json(
+					{
+						result: null,
+						success: false,
+						errors: [
+							{
+								code: 10021,
+								message:
+									"firewallrules.api.rulesets_only_rule. This ruleset contains rules created directly with the Rulesets API.",
+							},
+						],
+					},
+					{ status: 400 },
+				);
+			}
+			if (url.pathname.endsWith("/rulesets")) {
+				return Response.json({
+					result: [{ id: "ruleset-id", name: "Custom rules" }],
+					success: true,
+					errors: [],
+					messages: [],
+					result_info: { page: 1, per_page: 20, count: 1, total_count: 1 },
+				});
+			}
+			throw new Error(`Unexpected request: ${url.pathname}`);
+		};
+		const client = new CloudflareMetricsClient({
+			apiToken: "test-token",
+			queryLimit: 100,
+			scrapeDelaySeconds: 300,
+			timeWindowSeconds: 60,
+			loggerConfig: { format: "json", level: "debug" },
+			fetch,
+		});
+
+		try {
+			const rules = await client.getFirewallRules("zone-id");
+
+			expect(rules.get("ruleset-id")).toBe("Custom rules");
+			expect(
+				logs.some(
+					(entry) =>
+						entry.level === "error" &&
+						entry.msg === "Firewall rules API unavailable",
+				),
+			).toBe(false);
+		} finally {
+			logSpy.mockRestore();
+		}
 	});
 
 	it("parses the legacy load-balancer response when packed storage is disabled", async () => {

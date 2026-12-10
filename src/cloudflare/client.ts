@@ -1,5 +1,5 @@
 import { Client, type CombinedError, fetchExchange } from "@urql/core";
-import Cloudflare from "cloudflare";
+import Cloudflare, { APIError } from "cloudflare";
 import DataLoader from "dataloader";
 import z from "zod";
 import { ColumnarObservationSink } from "../lib/columnar-observations";
@@ -339,11 +339,21 @@ export class CloudflareMetricsClient {
 				}
 			}
 		} catch (error) {
-			const msg = error instanceof Error ? error.message : String(error);
-			this.logger.error("Firewall rules API unavailable", {
-				zone_id: zoneId,
-				error: msg,
-			});
+			if (
+				error instanceof APIError &&
+				error.errors.some((detail) => detail.code === 10021)
+			) {
+				this.logger.debug(
+					"Legacy firewall rules unavailable for rulesets-only zone",
+					{ zone_id: zoneId, error_code: 10021 },
+				);
+			} else {
+				const msg = error instanceof Error ? error.message : String(error);
+				this.logger.error("Firewall rules API unavailable", {
+					zone_id: zoneId,
+					error: msg,
+				});
+			}
 		}
 
 		try {
