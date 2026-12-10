@@ -305,7 +305,11 @@ export const EdgeCountryMetricsQuery = graphql(`
           zoneTag
           httpRequestsEdgeCountryHost: httpRequestsAdaptiveGroups(
             limit: $limit
-            filter: { datetime_geq: $mintime, datetime_lt: $maxtime }
+            filter: {
+              datetime_geq: $mintime
+              datetime_lt: $maxtime
+              requestSource: "eyeball"
+            }
           ) {
             count
             dimensions {
