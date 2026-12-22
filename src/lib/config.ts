@@ -46,6 +46,21 @@ function parseCommaSeparated(value: string | undefined): Set<string> {
 	);
 }
 
+const FALSE_STRINGS = new Set(["", "0", "false", "no", "off"]);
+
+/**
+ * Parses a boolean environment variable. Values from .dev.vars, Docker, the
+ * dashboard or Terraform arrive as strings, where "false" is truthy.
+ *
+ * @param value Raw environment value.
+ * @returns False for unset values and false-like strings, otherwise true.
+ */
+export function parseBoolean(value: unknown): boolean {
+	return typeof value === "string"
+		? !FALSE_STRINGS.has(value.trim().toLowerCase())
+		: Boolean(value);
+}
+
 /**
  * Optional environment variables not defined in wrangler.jsonc vars.
  */
@@ -68,21 +83,15 @@ type OptionalEnvVars = {
 export function parseConfig(env: Env): AppConfig {
 	const optionalEnv = env as Env & OptionalEnvVars;
 
-	const excludeHost = z.coerce.boolean().catch(false).parse(env.EXCLUDE_HOST);
-	const httpStatusGroup = z.coerce
-		.boolean()
-		.catch(false)
-		.parse(env.CF_HTTP_STATUS_GROUP);
+	const excludeHost = parseBoolean(env.EXCLUDE_HOST);
+	const httpStatusGroup = parseBoolean(env.CF_HTTP_STATUS_GROUP);
 	const metricsPath = z
 		.string()
 		.min(1)
 		.catch("/metrics")
 		.parse(env.METRICS_PATH);
-	const disableUi = z.coerce.boolean().catch(false).parse(env.DISABLE_UI);
-	const disableConfigApi = z.coerce
-		.boolean()
-		.catch(false)
-		.parse(env.DISABLE_CONFIG_API);
+	const disableUi = parseBoolean(env.DISABLE_UI);
+	const disableConfigApi = parseBoolean(env.DISABLE_CONFIG_API);
 
 	const metricsDenylist = parseCommaSeparated(optionalEnv.METRICS_DENYLIST);
 	const cfAccountsRaw = parseCommaSeparated(optionalEnv.CF_ACCOUNTS);
