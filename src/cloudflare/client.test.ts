@@ -108,6 +108,76 @@ describe("CloudflareMetricsClient", () => {
 		).toEqual([{ labels: { zone: "example.com" }, value: 1 }]);
 	});
 
+	it("does not let the fallback entry hide an unhealthy pool", async () => {
+		const client = createClient(async () =>
+			Response.json({
+				data: {
+					viewer: {
+						accounts: [
+							{
+								zones: [
+									{
+										zoneTag: "zone-id",
+										loadBalancingRequestsAdaptiveGroups: [],
+										loadBalancingRequestsAdaptive: [
+											{
+												lbName: "lb",
+												pools: [
+													{
+														id: "pool-id",
+														poolName: "pool",
+														healthy: 0,
+														healthCheckEnabled: 1,
+														avgRttMs: 0,
+													},
+													{
+														id: "fallback",
+														poolName: "pool",
+														healthy: 1,
+														healthCheckEnabled: 0,
+														avgRttMs: 0,
+													},
+												],
+											},
+										],
+									},
+								],
+							},
+						],
+					},
+				},
+			}),
+		);
+
+		const metrics = await client.getZoneMetrics(
+			"load-balancer-metrics",
+			"account-id",
+			["zone-id"],
+			[
+				{
+					id: "zone-id",
+					name: "example.com",
+					status: "active",
+					plan: { id: "paid", name: "Paid" },
+					account: { id: "account-id", name: "Account" },
+				},
+			],
+			{},
+			{ mintime: "2026-01-01T00:00:00Z", maxtime: "2026-01-01T00:01:00Z" },
+		);
+
+		expect(
+			metrics.find(
+				(metric) => metric.name === "cloudflare_zone_pool_health_status",
+			)?.values,
+		).toEqual([
+			{
+				labels: { zone: "example.com", lb_name: "lb", pool_name: "pool" },
+				value: 0,
+			},
+		]);
+	});
+
 	it("parses the legacy load-balancer response when packed storage is disabled", async () => {
 		const client = createClient(async (input, init) => {
 			const body = z
