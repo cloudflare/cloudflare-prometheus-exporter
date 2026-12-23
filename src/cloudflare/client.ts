@@ -3359,6 +3359,9 @@ export class CloudflareMetricsClient {
 			// Pool health from adaptive
 			for (const lb of zoneData.loadBalancingRequestsAdaptive ?? []) {
 				for (const pool of lb.pools ?? []) {
+					// The fallback entry ignores health and always reads healthy. It shares
+					// its pool's name, so it would mask that pool when gauges are merged.
+					if (pool.id === "fallback") continue;
 					poolHealth.values.push({
 						labels: {
 							zone: zoneName,
