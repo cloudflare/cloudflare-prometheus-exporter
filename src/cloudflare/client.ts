@@ -179,7 +179,7 @@ const WORKER_METRICS = {
 // |----------|---------|-------|
 // | `client.zones.list()` | 5 | Zone counts (total/filtered/processed) |
 // | `client.ssl.certificatePacks.list()` | 1 | Per-zone |
-// | `client.firewall.rules.list()` | - | Rule names for labels |
+// | `client.rulesets.list()` | - | Rule names for labels |
 //
 
 /**
@@ -339,8 +339,7 @@ export class CloudflareMetricsClient {
 	}
 
 	/**
-	 * Fetches firewall rules internally (without DataLoader).
-	 * Fetches both traditional firewall rules and managed rulesets.
+	 * Fetches firewall rule names from managed rulesets (without DataLoader).
 	 *
 	 * @param zoneId Cloudflare zone ID.
 	 * @returns Promise of map from rule ID to rule name.
@@ -350,23 +349,6 @@ export class CloudflareMetricsClient {
 	): Promise<Map<string, string>> {
 		this.logger.info("Fetching firewall rules", { zone_id: zoneId });
 		const rules = new Map<string, string>();
-
-		try {
-			// Traditional firewall rules (deprecated but still used)
-			for await (const rule of this.api.firewall.rules.list({
-				zone_id: zoneId,
-			})) {
-				if (rule.id) {
-					rules.set(rule.id, rule.description ?? rule.id);
-				}
-			}
-		} catch (error) {
-			const msg = error instanceof Error ? error.message : String(error);
-			this.logger.error("Firewall rules API unavailable", {
-				zone_id: zoneId,
-				error: msg,
-			});
-		}
 
 		try {
 			// Managed rulesets
