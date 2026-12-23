@@ -279,6 +279,7 @@ describe("metric-columnar-v1 integration", () => {
 					status: "active",
 					issuer: "LetsEncrypt",
 					expiresOn: "2026-02-01T00:00:00.000Z",
+					signatureAlgorithm: "SHA256WithRSA",
 					hosts: [zone.name],
 				},
 			]);
