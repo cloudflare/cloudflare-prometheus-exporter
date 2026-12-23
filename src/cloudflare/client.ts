@@ -2387,14 +2387,14 @@ export class CloudflareMetricsClient {
 
 		const statusCountryHost: MetricDefinition = {
 			name: "cloudflare_zone_requests_status_country_host_total",
-			help: "Edge status by country and host",
+			help: "Edge status by country and host (eyeball requests only)",
 			type: "counter",
 			values: [],
 		};
 
 		const edgeErrorRate: MetricDefinition = {
 			name: "cloudflare_zone_edge_error_rate",
-			help: "Edge error rate (4xx+5xx / total)",
+			help: "Edge error rate (4xx+5xx / total, eyeball requests only)",
 			type: "gauge",
 			values: [],
 		};
