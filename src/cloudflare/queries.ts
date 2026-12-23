@@ -115,11 +115,6 @@ export function isZoneLevelQuery(query: string): query is ZoneLevelQuery {
 export const FREE_TIER_QUERIES = [
 	"worker-totals",
 	"logpush-account",
-	"magic-transit",
-	"magic-transit-slo",
-	"magic-transit-traffic",
-	"magic-firewall-samples",
-	"network-analytics",
 	"turnstile",
 ] as const;
 
