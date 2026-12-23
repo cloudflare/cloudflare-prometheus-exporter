@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { parseBoolean } from "./config";
 
 /** KV storage key for configuration overrides. */
 const KV_KEY = "overrides";
@@ -217,11 +218,8 @@ export function getEnvDefaults(env: Env): ResolvedConfig {
 		cfZones: optionalEnv.CF_ZONES?.trim() || null,
 		cfFreeTierAccounts: optionalEnv.CF_FREE_TIER_ACCOUNTS?.trim() ?? "",
 		metricsDenylist: optionalEnv.METRICS_DENYLIST?.trim() ?? "",
-		excludeHost: z.coerce.boolean().catch(false).parse(env.EXCLUDE_HOST),
-		httpStatusGroup: z.coerce
-			.boolean()
-			.catch(false)
-			.parse(env.CF_HTTP_STATUS_GROUP),
+		excludeHost: parseBoolean(env.EXCLUDE_HOST),
+		httpStatusGroup: parseBoolean(env.CF_HTTP_STATUS_GROUP),
 		packedMetricStorage: packedMetricStorageDefault,
 		coloMetricsPackedStorage: packedMetricStorageDefault,
 		hostMetricsAllowlist: optionalEnv.HOST_METRICS_ALLOWLIST?.trim() ?? "",
