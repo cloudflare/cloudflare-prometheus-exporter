@@ -224,6 +224,8 @@ curl -X DELETE https://your-worker.workers.dev/config
 | `cloudflare_zone_requests_status_country_host_total` | counter | zone, edge_status, country, host |
 | `cloudflare_zone_requests_by_method_total` | counter | zone, method |
 
+`cloudflare_zone_requests_status_country_host_total` and `cloudflare_zone_edge_error_rate` only count eyeball requests (visitor traffic), so counts can be lower on zones that use Workers.
+
 ### Zone Bandwidth Metrics
 
 | Metric | Type | Labels |
