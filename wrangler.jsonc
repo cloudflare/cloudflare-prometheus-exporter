@@ -39,8 +39,7 @@
 	},
 	"kv_namespaces": [
 		{
-			"binding": "CONFIG_KV",
-			"id": ""
+			"binding": "CONFIG_KV"
 		}
 	],
 	"ratelimits": [

@@ -24,13 +24,6 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Patch KV namespace ID for dry-run build
-        run: |
-          # Replace any KV id value (empty or populated) with a placeholder.
-          # --dry-run never deploys, so the actual ID doesn't matter.
-          sed -i '/kv_namespaces/,/\]/ s/"id": ".*"/"id": "placeholder"/' wrangler.jsonc
-          grep -q '"id": "placeholder"' wrangler.jsonc || { echo "::error::KV ID patch failed"; exit 1; }
-
       - name: Build worker
         run: |
           npx wrangler deploy --dry-run --outdir dist
