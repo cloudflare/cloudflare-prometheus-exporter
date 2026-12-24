@@ -651,4 +651,27 @@ describe("CloudflareMetricsClient", () => {
 			),
 		).rejects.toMatchObject({ code: ErrorCode.GRAPHQL_FIELD_ACCESS });
 	});
+
+	it("fetches firewall rule names from rulesets without calling the legacy API", async () => {
+		const paths: string[] = [];
+		const client = createClient(async (input, init) => {
+			const url = new URL(new Request(input, init).url);
+			paths.push(url.pathname);
+			if (url.pathname.endsWith("/rulesets")) {
+				return Response.json({
+					result: [{ id: "ruleset-id", name: "Custom rules" }],
+					success: true,
+					errors: [],
+					messages: [],
+					result_info: { page: 1, per_page: 20, count: 1, total_count: 1 },
+				});
+			}
+			throw new Error(`Unexpected request: ${url.pathname}`);
+		});
+
+		const rules = await client.getFirewallRules("zone-id");
+
+		expect(rules.get("ruleset-id")).toBe("Custom rules");
+		expect(paths.every((path) => path.endsWith("/rulesets"))).toBe(true);
+	});
 });
