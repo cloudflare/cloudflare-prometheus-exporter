@@ -2004,12 +2004,12 @@ export class CloudflareMetricsClient {
 			const zoneName = findZoneName(zoneData.zoneTag, zones);
 			const baseLabels = { zone: zoneName };
 
-			// httpRequests1mGroups may have multiple groups, aggregate first one
+			// httpRequests1mGroups may have multiple groups, aggregate first one.
+			// A window can have firewall events but no httpRequests1mGroups row,
+			// so a missing group must not skip the firewall loop below.
 			const group = zoneData.httpRequests1mGroups?.[0];
-			if (!group) continue;
-
-			const sum = group.sum;
-			const uniq = group.uniq;
+			const sum = group?.sum;
+			const uniq = group?.uniq;
 
 			// Basic metrics
 			if (sum?.requests != null) {

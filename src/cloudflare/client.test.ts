@@ -108,6 +108,91 @@ describe("CloudflareMetricsClient", () => {
 		).toEqual([{ labels: { zone: "example.com" }, value: 1 }]);
 	});
 
+	it("keeps firewall events when a zone has no httpRequests1mGroups row", async () => {
+		const client = createClient(async () =>
+			Response.json({
+				data: {
+					viewer: {
+						accounts: [
+							{
+								zones: [
+									{
+										zoneTag: "zone-id",
+										httpRequests1mGroups: [],
+										firewallEventsAdaptiveGroups: [
+											{
+												count: 3,
+												dimensions: {
+													action: "block",
+													source: "waf",
+													ruleId: "rule-id",
+													clientRequestHTTPHost: "example.com",
+													clientCountryName: "DE",
+													botScore: 5,
+													botScoreSrcName: "Heuristics",
+												},
+											},
+										],
+									},
+								],
+							},
+						],
+					},
+				},
+			}),
+		);
+
+		const metrics = await client.getZoneMetrics(
+			"http-metrics",
+			"account-id",
+			["zone-id"],
+			[
+				{
+					id: "zone-id",
+					name: "example.com",
+					status: "active",
+					plan: { id: "paid", name: "Paid" },
+					account: { id: "account-id", name: "Account" },
+				},
+			],
+			{},
+			{
+				mintime: "2026-01-01T00:00:00.000Z",
+				maxtime: "2026-01-01T00:01:00.000Z",
+			},
+		);
+
+		const valuesOf = (name: string) =>
+			metrics.find((metric) => metric.name === name)?.values;
+		expect(valuesOf("cloudflare_zone_requests_total")).toBeUndefined();
+		expect(valuesOf("cloudflare_zone_firewall_events_total")).toEqual([
+			{
+				labels: {
+					zone: "example.com",
+					action: "block",
+					source: "waf",
+					rule: "rule-id",
+					host: "example.com",
+					country: "DE",
+				},
+				value: 3,
+			},
+		]);
+		expect(valuesOf("cloudflare_zone_firewall_bots_detected_total")).toEqual([
+			{
+				labels: {
+					zone: "example.com",
+					bot_score: "0-9",
+					detection_source: "Heuristics",
+				},
+				value: 3,
+			},
+		]);
+		expect(valuesOf("cloudflare_zone_bot_requests_by_country_total")).toEqual([
+			{ labels: { zone: "example.com", country: "DE" }, value: 3 },
+		]);
+	});
+
 	it("does not let the fallback entry hide an unhealthy pool", async () => {
 		const client = createClient(async () =>
 			Response.json({
